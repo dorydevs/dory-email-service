@@ -1,8 +1,5 @@
 const { Resend } = require("resend");
 const dotenv = require("dotenv");
-const templateService = require("../services/template.service");
-const path = require("path");
-const fs = require("fs");
 
 // Load environment variables
 dotenv.config();
@@ -56,110 +53,40 @@ const retryWithBackoff = async (fn, maxRetries = 3, initialDelay = 300) => {
 };
 
 /**
- * Send an email using a template
- * @param {string|string[]} to - Recipient email address or addresses
- * @param {string} subject - Email subject
- * @param {string} templateName - Name of the template to use (without extension)
- * @param {Object} data - Data to be used in the template
- * @param {Object} options - Additional options for sending email
+ * Send a prepared email through Resend
+ * @param {Object} email - Provider-neutral email from prepareEmail()
  * @returns {Promise<Object>} - Response with messageId
+ * @throws {Error} - With `status` set to the HTTP status when Resend rejects
  */
-const sendEmailWithTemplate = async (
-  to,
-  subject,
-  templateName,
-  data = {},
-  options = {}
-) => {
-  try {
-    if (!apiKey) {
-      throw new Error("RESEND_API_KEY is missing in environment variables");
-    }
+const send = async (email) => {
+  if (!apiKey) {
+    throw new Error("RESEND_API_KEY is missing in environment variables");
+  }
 
-    // Use your existing templateService to compile the template
-    const html = await templateService.getCompiledTemplate(templateName, data);
+  // Configure email options for Resend
+  const emailOptions = {
+    from: email.from || DEFAULT_FROM,
+    to: email.to,
+    subject: email.subject,
+    html: email.html,
+  };
 
-    // Configure email options for Resend
-    const emailOptions = {
-      from: options.from || DEFAULT_FROM,
-      to: Array.isArray(to) ? to : [to],
-      subject,
-      html,
-    };
+  if (email.cc) emailOptions.cc = email.cc;
+  if (email.bcc) emailOptions.bcc = email.bcc;
+  if (email.replyTo) emailOptions.reply_to = email.replyTo;
+  if (email.attachments.length > 0) emailOptions.attachments = email.attachments;
 
-    // Add CC if provided
-    if (options.cc) {
-      emailOptions.cc = Array.isArray(options.cc) ? options.cc : [options.cc];
-    }
+  // Send the email using Resend with retry mechanism
+  const result = await retryWithBackoff(() => resend.emails.send(emailOptions));
 
-    // Add BCC if provided
-    if (options.bcc) {
-      emailOptions.bcc = Array.isArray(options.bcc)
-        ? options.bcc
-        : [options.bcc];
-    }
-
-    // Add reply-to if provided
-    if (options.replyTo) {
-      emailOptions.reply_to = options.replyTo;
-    }
-
-    // ✅ Handle optional attachments
-
-    if (options.attachments && Array.isArray(options.attachments)) {
-      const validAttachments = options.attachments
-        .map((file) => {
-          try {
-            // Inline base64 content (e.g. a PDF generated at request time).
-            // Takes precedence over path so callers can attach dynamic files.
-            if (file.content) {
-              return {
-                filename: file.filename || "attachment",
-                content: file.content,
-              };
-            }
-
-            let filePath = file.path;
-            // If the path is not absolute, resolve it to src/attachments
-            if (filePath && !path.isAbsolute(filePath)) {
-              filePath = path.resolve(__dirname, "../attachments", filePath);
-            }
-            if (!filePath || !fs.existsSync(filePath)) {
-              console.warn(`Attachment not found: ${filePath}`);
-              return null;
-            }
-
-            const fileBuffer = fs.readFileSync(filePath);
-            return {
-              filename: file.filename || path.basename(filePath),
-              content: fileBuffer.toString("base64"),
-            };
-          } catch (err) {
-            console.error("Error reading attachment:", err);
-            return null;
-          }
-        })
-        .filter(Boolean);
-
-      if (validAttachments.length > 0) {
-        emailOptions.attachments = validAttachments;
-      }
-    }
-
-    // Send the email using Resend with retry mechanism
-    const result = await retryWithBackoff(() =>
-      resend.emails.send(emailOptions)
-    );
-
-    return {
-      messageId: result.id,
-    };
-  } catch (error) {
-    console.error("Failed to send email after retries:", error);
+  // The Resend SDK returns { data, error } instead of throwing on API errors
+  if (result.error) {
+    const error = new Error(`Resend API error: ${result.error.message}`);
+    error.status = result.error.statusCode;
     throw error;
   }
+
+  return { messageId: result.data.id };
 };
 
-module.exports = {
-  sendEmailWithTemplate,
-};
+module.exports = { send };

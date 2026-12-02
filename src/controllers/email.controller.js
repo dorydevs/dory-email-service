@@ -1,7 +1,7 @@
 // const emailService = require("../services/email.service");
 const templateService = require("../services/template.service");
 const { ApiError, asyncHandler } = require("../utils/error-handler");
-const resendService = require("../utils/resend-email-service");
+const emailProvider = require("../utils/email-provider");
 
 /**
  * Send an email using a template
@@ -32,7 +32,7 @@ const sendEmail = asyncHandler(async (req, res) => {
   //   options || {}
   // );
 
-  const result = await resendService.sendEmailWithTemplate(
+  const result = await emailProvider.sendEmailWithTemplate(
     to,
     subject,
     templateName,
@@ -44,6 +44,7 @@ const sendEmail = asyncHandler(async (req, res) => {
     success: true,
     message: "Email sent successfully",
     messageId: result.messageId,
+    provider: result.provider,
   });
 });
 
@@ -77,7 +78,7 @@ const sendBatchEmails = asyncHandler(async (req, res) => {
       const { to, subject, templateName, data, options } = email;
 
       try {
-        const result = await resendService.sendEmailWithTemplate(
+        const result = await emailProvider.sendEmailWithTemplate(
           to,
           subject,
           templateName,
@@ -89,6 +90,7 @@ const sendBatchEmails = asyncHandler(async (req, res) => {
           to,
           success: true,
           messageId: result.messageId,
+          provider: result.provider,
         };
       } catch (err) {
         return {
