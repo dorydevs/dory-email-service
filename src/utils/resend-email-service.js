@@ -151,6 +151,11 @@ const sendEmailWithTemplate = async (
       resend.emails.send(emailOptions)
     );
 
+    // Resend reports rejections in the result instead of throwing
+    if (result.error) {
+      console.error("Resend rejected the email:", result.error);
+    }
+
     return {
       messageId: result.id,
     };
